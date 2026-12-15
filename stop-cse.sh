@@ -35,4 +35,26 @@ if [[ ${#runner_ids[@]} -eq 0 ]]; then
     exit 0
 fi
 
-docker stop --timeout 30 "${runner_ids[@]}"
+failed=0
+if ! docker stop --timeout 60 "${runner_ids[@]}"; then
+    failed=1
+fi
+
+for id in "${runner_ids[@]}"; do
+    if ! container_info=$(docker inspect --type container --format '{{.Name}} {{.State.Status}} {{.State.ExitCode}}' "$id"); then
+        echo "Could not verify the shutdown of runner container $id." >&2
+        failed=1
+        continue
+    fi
+
+    read -r name state exit_code <<< "$container_info"
+    if [[ "$state" != exited ]]; then
+        echo "Runner ${name#/} did not exit (Docker state: $state)." >&2
+        failed=1
+    elif [[ "$exit_code" == 137 ]]; then
+        echo "Runner ${name#/} exited with code 137. Its GitHub session may still be active." >&2
+        failed=1
+    fi
+done
+
+exit "$failed"

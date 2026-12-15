@@ -59,15 +59,10 @@ if [[ "${TYPE:-}" == "ci" && -n "${MBX_CACHE_DIR:-}" ]]; then
     export MBX_SCHEDULER=0
 fi
 
-./config.sh --url https://github.com/"$OWNER"/"$REPO" --token "$TOKEN" --name "$RUNNER_NAME" --replace --labels "$LABELS" --unattended
+if [[ ! -f .runner ]]; then
+    ./config.sh --url https://github.com/"$OWNER"/"$REPO" --token "$TOKEN" --name "$RUNNER_NAME" --replace --labels "$LABELS" --unattended || exit $?
+fi
 
-cleanup() {
-    echo "Removing runner..."
-    ./config.sh remove --token "$TOKEN"
-}
-
-trap 'cleanup; exit 130' INT
-trap 'cleanup; exit 143' TERM
-
-./run.sh &
-wait $!
+# Let the runner launcher forward Docker's stop signal to the listener.
+export RUNNER_MANUALLY_TRAP_SIG=1
+exec ./run.sh

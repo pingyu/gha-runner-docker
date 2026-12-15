@@ -96,9 +96,24 @@ for ((i = 0; i < COUNT; i++)); do
     else
         CONTAINER_NAME_INSTANCE="${CONTAINER_NAME}-${i}"
     fi
-    if docker ps -a --format '{{.Names}}' | grep -q "$CONTAINER_NAME_INSTANCE"; then
-        echo "Container $CONTAINER_NAME_INSTANCE already exists, removing it."
-        docker rm -f "$CONTAINER_NAME_INSTANCE"
+    existing_container=$(docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.State}}' |
+        awk -v name="$CONTAINER_NAME_INSTANCE" '$2 == name { print $1, $3 }')
+    if [[ -n "$existing_container" ]]; then
+        read -r container_id container_state <<< "$existing_container"
+        case "$container_state" in
+            created|exited) ;;
+            *)
+                echo "Stopping $CONTAINER_NAME_INSTANCE before replacement."
+                docker stop --timeout 60 "$container_id"
+                ;;
+        esac
+        if [[ "$container_state" != created ]]; then
+            exit_code=$(docker inspect --type container --format '{{.State.ExitCode}}' "$container_id")
+            if [[ "$exit_code" == 137 ]]; then
+                echo "Warning: $CONTAINER_NAME_INSTANCE exited with code 137. Its GitHub session may still be active during replacement." >&2
+            fi
+        fi
+        docker rm "$container_id"
     fi
 
     docker_run_args=(
@@ -106,6 +121,7 @@ for ((i = 0; i < COUNT; i++)); do
         --name="$CONTAINER_NAME_INSTANCE"
         -d
         --restart=always
+        --stop-timeout=60
         -v /var/run/docker.sock:/var/run/docker.sock
     )
     docker_run_args+=("${ci_run_args[@]}")
